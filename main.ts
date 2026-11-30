@@ -6,17 +6,39 @@
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+//
+// The grader runs this as user 65534 with the repository mounted read-only
+// at /bot: every file there is mode 0444 and every directory 0555. A plain
+// cpSync copies those modes onto the copies in /output, so this program
+// copies file by file instead: readFileSync/writeFileSync makes fresh files
+// with the caller's default modes, and mkdirSync creates writable
+// directories, so nothing in /output is left read-only.
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier, DossierError } from './vendor/makefun-game.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+
+function copyTreeFresh(srcDir: string, destDir: string): void {
+  mkdirSync(destDir, { recursive: true });
+  for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
+    const src = join(srcDir, entry.name);
+    const dest = join(destDir, entry.name);
+    if (entry.isDirectory()) {
+      copyTreeFresh(src, dest);
+    } else if (entry.isFile()) {
+      writeFileSync(dest, readFileSync(src));
+    }
+  }
+}
+
 mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+copyTreeFresh(join(here, 'game'), join(out, 'game'));
+if (existsSync(join(here, 'screenshots'))) {
+  copyTreeFresh(join(here, 'screenshots'), join(out, 'screenshots'));
+}
 
 const caps = {
   text_max_bytes: 163840,
